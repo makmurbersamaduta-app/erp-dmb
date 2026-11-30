@@ -32,6 +32,9 @@ const ATT_PETA_AWAL = [-2.5, 118];
 const ATT_LEAFLET_CSS = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css";
 const ATT_LEAFLET_JS = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js";
 const ATT_XLSX_JS = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+const ATT_FOTO_BUCKET = "absensi";      // nama bucket Storage foto absen (kolom hrd.absensi.foto_path); sudah dipastikan dari storage.objects
+const ATT_FOTO_DETIK = 3600;        // masa berlaku alamat foto (detik)
+const ATT_FOTO_BUCKET_CADANGAN = ["absensi", "absen", "attendance", "foto-absen", "foto_absen"];   // dicoba bila bucket utama tidak menemukan file
 
 // ===================================================
 // KELOMPOK 2: STATE (data sementara di memori)
@@ -840,6 +843,7 @@ async function attBukaDetail(i) {
     attEl("detJudul").textContent = `Detail Absensi - ${r.nama} (${attTgl(r.tanggal)})`;
     attEl("detTabel").innerHTML = attBarisDetail(r).map(([k, v]) => `<tr><th>${attEsc(k)}</th><td>${attEsc(v == null || v === "" ? "-" : v)}</td></tr>`).join("");
     attEl("detPetaPesan").textContent = "Memuat peta...";
+    attMuatFoto(r, token);   // foto Check In / Check Out dimuat terpisah agar tidak ikut gagal bila peta gagal
     const modalEl = attEl("modalDetail");
     const terbuka = new Promise(ok => modalEl.addEventListener("shown.bs.modal", ok, { once: true }));
     attModal("modalDetail").show();
@@ -867,6 +871,60 @@ async function attBukaDetail(i) {
     } catch (err) {
         console.error("Gagal memuat peta:", err);
         attEl("detPetaPesan").textContent = "Peta tidak dapat ditampilkan: " + attPesanError(err);
+    }
+}
+
+// Foto absen masuk dan keluar pada modal detail.
+// Sumber: hrd.absensi.foto_path milik baris Check In (r.masuk_id) dan Check Out (r.keluar_id).
+// Foto disimpan privat di Storage, jadi dibuka lewat alamat sementara (signed URL).
+// Mencari alamat sementara foto. Urutan: bucket yang pernah berhasil, bucket utama, bucket cadangan, lalu
+// (bila foto_path berawalan nama bucket) segmen pertama sebagai bucket. "Object not found" juga muncul bila
+// bucket benar tetapi kebijakan storage tidak mengizinkan akun ini membaca file tsb.
+async function attAlamatFoto(path) {
+    const calon = [];
+    const tambah = (b, p) => { if (b && !calon.some(c => c.b === b && c.p === p)) calon.push({ b, p }); };
+    tambah(att.fotoBucket, path);
+    tambah(ATT_FOTO_BUCKET, path);
+    ATT_FOTO_BUCKET_CADANGAN.forEach(b => tambah(b, path));
+    const bagian = path.split("/");
+    if (bagian.length > 1) tambah(bagian[0], bagian.slice(1).join("/"));
+    let pesan = "";
+    for (const c of calon) {
+        const s = await attClient().storage.from(c.b).createSignedUrl(c.p, ATT_FOTO_DETIK);
+        if (!s.error && s.data && s.data.signedUrl) { att.fotoBucket = c.b; return { url: s.data.signedUrl }; }
+        if (!pesan) pesan = attPesanError(s.error);
+    }
+    return { url: null, pesan: pesan || "file tidak ditemukan" };
+}
+
+async function attMuatFoto(r, token) {
+    const kotak = { clock_in: attEl("detFotoMasuk"), clock_out: attEl("detFotoKeluar") };
+    Object.values(kotak).forEach(k => { k.innerHTML = `<div class="det-foto-kosong">Memuat foto...</div>`; });
+    const kosong = (k, teks) => { k.innerHTML = `<div class="det-foto-kosong">${attEsc(teks)}</div>`; };
+    try {
+        const ids = [r.masuk_id, r.keluar_id].filter(Boolean);
+        const q = ids.length ? await attDb().from("absensi").select("id, type_absen, foto_path").in("id", ids) : { data: [] };
+        if (q.error) throw q.error;
+        if (token !== att.ep.token) return;
+        const data = q.data || [];
+        for (const jenis of ["clock_in", "clock_out"]) {
+            const baris = data.find(x => x.type_absen === jenis);
+            const k = kotak[jenis];
+            if (!baris) { kosong(k, "Tidak ada absen."); continue; }
+            if (!baris.foto_path) { kosong(k, "Tidak ada foto."); continue; }
+            let url = baris.foto_path;
+            if (!/^https?:\/\//i.test(url)) {
+                const s = await attAlamatFoto(url);
+                if (!s.url) { kosong(k, `Foto gagal dimuat: ${s.pesan}. Lokasi file: ${url}`); continue; }
+                url = s.url;
+            }
+            if (token !== att.ep.token) return;
+            k.innerHTML = `<a href="${attEsc(url)}" target="_blank" rel="noopener"><img class="det-foto-img" src="${attEsc(url)}" alt="Foto absen" loading="lazy"></a>`;
+        }
+    } catch (err) {
+        console.error("Gagal memuat foto absen:", err);
+        if (token !== att.ep.token) return;
+        Object.values(kotak).forEach(k => kosong(k, "Foto gagal dimuat: " + attPesanError(err)));
     }
 }
 
@@ -1046,104 +1104,22 @@ function attIsiTimeOff(res) {
 function attIsiLembur() {
     const o = attEd.awal.lembur;
     attEd.otAwal = o;
-    attEd.pengganti = o && o.type_ot === "Pengganti" && o.karyawan_absen_id ? { id: o.karyawan_absen_id, nama: o.karyawan_absen_nama, nik: o.karyawan_absen_nik } : null;
-    attEl("fEditJenisOt").value = (o && o.type_ot) || "Overtime";
     attEl("fEditObOt").value = attJam5(o && o.ot_before); attEl("fEditObBrk").value = attJam5(o && o.break_before);
     attEl("fEditOaOt").value = attJam5(o && o.ot_after);  attEl("fEditOaBrk").value = attJam5(o && o.break_after);
-    attRenderTipeExtra();
     const menunggu = !!(attEd.awal.pending && attEd.awal.pending.lembur);
-    ["fEditJenisOt", "fEditObOt", "fEditObBrk", "fEditOaOt", "fEditOaBrk"].forEach(id => { attEl(id).disabled = menunggu; });
-    attEl("editTipeExtra").querySelectorAll("input,select").forEach(x => { x.disabled = menunggu; });
+    ["fEditObOt", "fEditObBrk", "fEditOaOt", "fEditOaBrk"].forEach(id => { attEl(id).disabled = menunggu; });
     attEl("editInfoLembur").textContent = menunggu ? "Ada pengajuan lembur yang menunggu persetujuan. Selesaikan atau tolak dulu."
-        : (o ? `Lembur saat ini: ${o.type_ot || "Overtime"}. Perubahan akan membuat lembur baru dan menonaktifkan yang lama.` : "Belum ada lembur pada tanggal ini.");
-}
-
-// Isian tambahan sesuai Jenis Lembur (aturan sama dengan Lembur oleh admin)
-function attRenderTipeExtra() {
-    const tipe = attEl("fEditJenisOt").value, box = attEl("editTipeExtra"), r = attEd.r, o = attEd.otAwal;
-    if (tipe === "Pengganti") {
-        box.innerHTML = `<div class="mb-2"><label class="ts-label">Menggantikan <span class="text-danger">*</span></label>
-            <div class="att-combo"><input type="text" id="fEditGanti" class="form-control form-control-sm" autocomplete="off" placeholder="Ketik nama atau NIK..."><div class="att-combo-list d-none" id="fEditGantiList"></div></div>
-            <div class="form-text">Karyawan PKWT/PKWTT yang aktif pada tanggal kerja (semua departemen dan cost center).</div></div>`;
-        const input = attEl("fEditGanti"), list = attEl("fEditGantiList");
-        if (attEd.pengganti) input.value = `${attEd.pengganti.nama} (${attEd.pengganti.nik})`;
-        let tunda = null, req = 0;
-        const cari = () => {
-            clearTimeout(tunda);
-            tunda = setTimeout(async () => {
-                const my = ++req;
-                list.classList.remove("d-none");
-                list.innerHTML = `<div class="att-combo-kosong">Mencari...</div>`;
-                const res = await attDb().rpc("overtime_cari_karyawan", { p: { tanggal: r.tanggal, q: input.value, exclude_id: r.employee_id } });
-                if (my !== req) return;
-                if (res.error) { list.innerHTML = `<div class="att-combo-kosong">${attEsc(attPesanError(res.error))}</div>`; return; }
-                const data = res.data || [];
-                list.innerHTML = data.length ? data.map((k, n) => `<div class="att-combo-item" data-n="${n}"><div class="fw-semibold">${attEsc(k.nama)}</div><div class="text-muted">${attEsc(k.nik)} | ${attEsc(k.area || "-")}</div></div>`).join("")
-                    : `<div class="att-combo-kosong">Tidak ada karyawan yang sesuai.</div>`;
-                list._data = data;
-            }, 250);
-        };
-        input.addEventListener("focus", cari);
-        input.addEventListener("input", () => { attEd.pengganti = null; cari(); });          // mengetik ulang = batalkan pilihan
-        list.addEventListener("mousedown", (e) => {
-            const it = e.target.closest(".att-combo-item");
-            if (!it || !list._data) return;
-            const k = list._data[Number(it.dataset.n)];
-            attEd.pengganti = { id: k.id, nama: k.nama, nik: k.nik };
-            input.value = `${k.nama} (${k.nik})`;
-            list.classList.add("d-none");
-        });
-        input.addEventListener("blur", () => setTimeout(() => list.classList.add("d-none"), 150));
-    } else if (tipe === "Casual") {
-        const mitra = att.master.cc.filter(c => Number(c.branch_id) === Number(r.branch_id));     // Mitra harus satu cabang dengan karyawan
-        box.innerHTML = `<div class="mb-2"><label class="ts-label" for="fEditMitra">Mitra <span class="text-danger">*</span></label>
-                <select id="fEditMitra" class="form-select form-select-sm"><option value="">Pilih Mitra</option>${mitra.map(c => `<option value="${c.id}">${attEsc(c.nama)}</option>`).join("")}</select></div>
-            <div class="row g-2 mb-2">
-                <div class="col-6"><label class="ts-label" for="fEditArea">Area <span class="text-danger">*</span></label><select id="fEditArea" class="form-select form-select-sm" disabled><option value="">Pilih Mitra dulu</option></select></div>
-                <div class="col-6"><label class="ts-label" for="fEditDept">Departemen <span class="text-danger">*</span></label><select id="fEditDept" class="form-select form-select-sm" disabled><option value="">Pilih Area dulu</option></select></div>
-            </div>
-            <div class="form-text mb-2">Area dan Departemen mengikuti struktur cost center Mitra yang dipilih.</div>`;
-        const isiArea = (ccId, pilih) => {
-            const struktur = att.struct.filter(s => String(s.cost_center_id) === String(ccId));
-            const ids = new Set(struktur.map(s => String(s.area_id)));
-            const areas = att.master.area.filter(a => ids.has(String(a.id)));
-            attEl("fEditArea").innerHTML = areas.length ? `<option value="">Pilih Area</option>` + areas.map(a => `<option value="${a.id}">${attEsc(a.nama)}</option>`).join("") : `<option value="">Mitra ini belum punya struktur area</option>`;
-            attEl("fEditArea").disabled = !areas.length;
-            attEl("fEditDept").innerHTML = `<option value="">Pilih Area dulu</option>`; attEl("fEditDept").disabled = true;
-            if (pilih) attEl("fEditArea").value = String(pilih);
-        };
-        const isiDept = (ccId, areaId, pilih) => {
-            const ids = new Set(att.struct.filter(s => String(s.cost_center_id) === String(ccId) && String(s.area_id) === String(areaId)).map(s => String(s.dept_id)));
-            const depts = att.master.dept.filter(d => ids.has(String(d.id)));
-            attEl("fEditDept").innerHTML = depts.length ? `<option value="">Pilih Departemen</option>` + depts.map(d => `<option value="${d.id}">${attEsc(d.nama)}</option>`).join("") : `<option value="">Area ini belum punya departemen</option>`;
-            attEl("fEditDept").disabled = !depts.length;
-            if (pilih) attEl("fEditDept").value = String(pilih);
-        };
-        attEl("fEditMitra").addEventListener("change", () => { const v = attEl("fEditMitra").value; if (v) isiArea(v); else { attEl("fEditArea").innerHTML = `<option value="">Pilih Mitra dulu</option>`; attEl("fEditArea").disabled = true; attEl("fEditDept").innerHTML = `<option value="">Pilih Area dulu</option>`; attEl("fEditDept").disabled = true; } });
-        attEl("fEditArea").addEventListener("change", () => { const v = attEl("fEditArea").value; if (v) isiDept(attEl("fEditMitra").value, v); else { attEl("fEditDept").innerHTML = `<option value="">Pilih Area dulu</option>`; attEl("fEditDept").disabled = true; } });
-        if (o && o.type_ot === "Casual" && o.absen_costcenter_id) {
-            attEl("fEditMitra").value = String(o.absen_costcenter_id);
-            isiArea(o.absen_costcenter_id, o.absen_area_id);
-            if (o.absen_area_id) isiDept(o.absen_costcenter_id, o.absen_area_id, o.absen_dept_id);
-        }
-    } else {
-        box.innerHTML = "";
-    }
+        : (o ? "Perubahan akan membuat lembur baru dan menonaktifkan yang lama." : "Belum ada lembur pada tanggal ini.");
 }
 
 // Mengumpulkan isian Overtime. Hasil null = tidak berubah. Melempar Error bila isian salah.
 function attKumpulLembur() {
     const o = attEd.otAwal;
-    const tipe = attEl("fEditJenisOt").value;
     const ob = attEl("fEditObOt").value || "00:00", bb = attEl("fEditObBrk").value || "00:00";
     const oa = attEl("fEditOaOt").value || "00:00", ba = attEl("fEditOaBrk").value || "00:00";
-    const mitra = attEl("fEditMitra") ? attEl("fEditMitra").value : "", area = attEl("fEditArea") ? attEl("fEditArea").value : "", dept = attEl("fEditDept") ? attEl("fEditDept").value : "";
-    const gantiId = attEd.pengganti ? attEd.pengganti.id : "";
     let berubah;
-    if (!o) berubah = tipe !== "Overtime" || attMenit(ob) > 0 || attMenit(oa) > 0;
-    else berubah = tipe !== (o.type_ot || "Overtime") || ob !== attJam5(o.ot_before) || bb !== attJam5(o.break_before) || oa !== attJam5(o.ot_after) || ba !== attJam5(o.break_after)
-        || (tipe === "Pengganti" && String(gantiId) !== String(o.karyawan_absen_id || ""))
-        || (tipe === "Casual" && (mitra !== String(o.absen_costcenter_id || "") || area !== String(o.absen_area_id || "") || dept !== String(o.absen_dept_id || "")));
+    if (!o) berubah = attMenit(ob) > 0 || attMenit(oa) > 0;
+    else berubah = ob !== attJam5(o.ot_before) || bb !== attJam5(o.break_before) || oa !== attJam5(o.ot_after) || ba !== attJam5(o.break_after);
     if (!berubah) return null;
 
     if (attMenit(ob) === 0 && attMenit(oa) === 0) throw new Error("Isi durasi lembur sebelum atau setelah shift.");
@@ -1153,23 +1129,26 @@ function attKumpulLembur() {
     if (attMenit(oa) === 0 && attMenit(ba) > 0) throw new Error("Istirahat setelah shift tidak boleh diisi tanpa durasi lembur.");
     if (attMenit(bb) > 0 && attMenit(bb) >= attMenit(ob)) throw new Error("Istirahat sebelum shift harus lebih kecil dari durasi lembur.");
     if (attMenit(ba) > 0 && attMenit(ba) >= attMenit(oa)) throw new Error("Istirahat setelah shift harus lebih kecil dari durasi lembur.");
-    const payload = { type_ot: tipe, ot_before: ob, break_before: bb, ot_after: oa, break_after: ba };
-    if (tipe === "Pengganti") {
-        if (!gantiId) throw new Error("Pilih karyawan yang digantikan dari daftar.");
-        payload.karyawan_absen_id = gantiId;
-    } else if (tipe === "Casual") {
-        if (!mitra) throw new Error("Pilih Mitra.");
-        if (!area) throw new Error("Pilih Area.");
-        if (!dept) throw new Error("Pilih Departemen.");
-        payload.absen_costcenter_id = Number(mitra); payload.absen_area_id = Number(area); payload.absen_dept_id = Number(dept);
-    }
-    return payload;
+    return { ot_before: ob, break_before: bb, ot_after: oa, break_after: ba };
 }
+
+// Time Off dan Overtime pada modal Edit bisa dilipat / dibuka dengan klik (atau Enter / Spasi) pada judulnya.
+function attToggleSeksi(head) {
+    const sec = head.closest(".ed-sec");
+    const tutup = !sec.classList.contains("ed-collapsed");
+    sec.classList.toggle("ed-collapsed", tutup);
+    head.setAttribute("aria-expanded", tutup ? "false" : "true");
+}
+attEl("modalEdit").addEventListener("click", (e) => { const hd = e.target.closest(".ed-toggle"); if (hd) attToggleSeksi(hd); });
+attEl("modalEdit").addEventListener("keydown", (e) => {
+    const hd = e.target.closest && e.target.closest(".ed-toggle");
+    if (hd && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); attToggleSeksi(hd); }
+});
 
 async function attBukaEdit(i) {
     const r = att.baris[i];
     if (!r || !att.canEdit) return;
-    attEd.r = r; attEd.awal = null; attEd.pengganti = null; attEd.otAwal = null;
+    attEd.r = r; attEd.awal = null; attEd.otAwal = null;
     attEd.penuh = ATT_ROLE_KOREKSI_PENUH.includes(Number(att.session && att.session.roleId));
     attEl("editKaryawan").textContent = `${r.nama} (${r.nik_karyawan})`;
     attEl("editTanggal").textContent = `Tanggal kerja: ${attTgl(r.tanggal)}`;
@@ -1183,6 +1162,7 @@ async function attBukaEdit(i) {
     attEl("fEditMasuk").min = `${attGeserTgl(r.tanggal, -1)}T00:00`; attEl("fEditMasuk").max = `${r.tanggal}T23:59`;
     attEl("fEditPulang").min = `${r.tanggal}T00:00`; attEl("fEditPulang").max = `${attGeserTgl(r.tanggal, 1)}T23:59`;
     attEl("fEditMasuk").value = attEd.masukAwal; attEl("fEditPulang").value = attEd.pulangAwal;
+    ["editSecTimeOff", "editSecLembur"].forEach(id => { attEl(id).classList.remove("ed-collapsed"); attEl(id).querySelector(".ed-toggle").setAttribute("aria-expanded", "true"); });   // selalu mulai terbuka
     attEl("editMemuat").classList.remove("d-none");
     attEl("btnSimpanEdit").disabled = true;
     attModal("modalEdit").show();
@@ -1206,8 +1186,6 @@ async function attBukaEdit(i) {
     }
 }
 
-attEl("fEditJenisOt").addEventListener("change", () => { attEd.pengganti = null; attRenderTipeExtra(); });
-
 attEl("formEdit").addEventListener("submit", async (e) => {
     e.preventDefault();
     const r = attEd.r;
@@ -1227,7 +1205,7 @@ attEl("formEdit").addEventListener("submit", async (e) => {
             if (pulang && (pulang.slice(0, 10) < r.tanggal || pulang.slice(0, 10) > attGeserTgl(r.tanggal, 1))) throw new Error("Clock Out hanya boleh tanggal kerja atau besoknya.");
             p.absensi = { clock_in: masuk, clock_out: pulang };
         }
-        if (attEd.penuh && !attEl("fEditJenisOt").disabled) {
+        if (attEd.penuh && !attEl("fEditObOt").disabled) {
             const l = attKumpulLembur();
             if (l) p.lembur = l;
         }

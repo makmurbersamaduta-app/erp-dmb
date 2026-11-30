@@ -79,6 +79,23 @@ async function ensureMasterCacheLoaded() {
         masterCache.jabatans = jabs;
         masterCache.cc_structures = structs;
         masterCache.isEditor = !ed.error && ed.data === true;   // gagal cek = dianggap tidak boleh
+    } else if (currentEntity === "areas") {
+        // Data pendukung kolom Area Kerja: Cabang & Cost Center (lewat cost_center_structures)
+        // dan Zona Coverage (zonas, departments, zona_coverage)
+        const [ccs, structs, brs, zonas, depts, cov] = await Promise.all([
+            fetchTableData("cost_centers"),
+            fetchTableData("cost_center_structures"),
+            fetchTableData("branches"),
+            fetchTableData("zonas"),
+            fetchTableData("departments"),
+            fetchTableData("zona_coverage")
+        ]);
+        masterCache.cost_centers = ccs;
+        masterCache.cc_structures = structs;
+        masterCache.branches = brs;
+        masterCache.zonas = zonas;
+        masterCache.departments = depts;
+        masterCache.zona_coverage = cov;
     }
 }
 
@@ -166,6 +183,123 @@ async function loadCurrentMasterEntity() {
     }
 }
 
+// ---------- AREA KERJA: kolom Cabang, Cost Center, Zona Coverage ----------
+// Gaya sub-header departemen: lebar tetap 90px; teks turun ke baris baru hanya di spasi
+// (mis. "Cleaning Service" -> 2 baris), kata tunggal ("Resepsionis") tidak dipotong.
+const AREA_ZONA_TH_STYLE = "width: 56px; min-width: 56px; white-space: normal; overflow-wrap: normal; word-break: normal; line-height: 1.2; vertical-align: middle;";
+
+// Singkatan nama departemen untuk sub-header zona. Kunci = nama departemen huruf kecil.
+// Departemen yang tidak ada di daftar ini tetap tampil dengan nama lengkapnya.
+// Untuk menambah singkatan baru, cukup tambah satu baris di sini.
+const AREA_DEPT_ABBR = {
+    "security": "SEC",
+    "cleaning service": "CS",
+    "human resource & general affair": "HRGA",
+    "labour supply": "LS",
+    "resepsionis": "RES",
+    "manajemen eksekutif": "ME"
+};
+
+function getDeptAbbr(deptName) {
+    const key = String(deptName || "").trim().toLowerCase()
+        .replace(/\s+/g, " ")
+        .replace(/\s+(dan|and)\s+/g, " & ")     // "dan" / "and" dianggap sama dengan "&"
+        .replace(/\s*&\s*/g, " & ");
+    return AREA_DEPT_ABBR[key] || String(deptName || "-");
+}
+
+function areaEsc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Ambil identitas zona saja: "Surabaya Zona 1" -> "Zona 1" (area sudah pasti melekat ke satu cabang).
+// Jika nama zona tidak mengandung "Zona <angka>", nama aslinya dipakai apa adanya.
+function getZonaLabel(zonaName) {
+    const name = String(zonaName || "").trim();
+    const m = name.match(/zona\s*(\d+)/i);
+    return m ? `Zona ${m[1]}` : name;
+}
+
+// Siapkan semua data bantu SEKALI per render (supaya tidak mencari berulang di setiap baris)
+function buildAreaTableContext() {
+    const ccById = new Map((masterCache.cost_centers || []).map(c => [String(c.id), c]));
+    const brById = new Map((masterCache.branches || []).map(b => [String(b.id), b]));
+    const zonaById = new Map((masterCache.zonas || []).map(z => [String(z.id), z]));
+
+    // area -> daftar cost center (dari cost_center_structures)
+    const areaCc = new Map();
+    (masterCache.cc_structures || []).forEach(st => {
+        if (st.area_id == null || st.cost_center_id == null) return;
+        const k = String(st.area_id);
+        if (!areaCc.has(k)) areaCc.set(k, new Set());
+        areaCc.get(k).add(String(st.cost_center_id));
+    });
+
+    const activeCov = (masterCache.zona_coverage || []).filter(c => c.is_active);
+
+    // Kolom Zona: label unik dari master zona yang aktif (Zona 1, Zona 2, ...)
+    const zonaLabels = [...new Set(
+        (masterCache.zonas || []).filter(z => z.is_active !== false).map(z => getZonaLabel(z.zona_name)).filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b, "id", { numeric: true }));
+
+    // Sub-kolom Departemen: departemen aktif yang punya Zona Coverage aktif, urut id
+    const deptIds = new Set(activeCov.map(c => String(c.departemen_id)));
+    const depts = (masterCache.departments || [])
+        .filter(d => d.is_active !== false && deptIds.has(String(d.id)))
+        .sort((a, b) => a.id - b.id);
+
+    // Kunci centang: "areaId|departemenId|Zona N"
+    const covSet = new Set();
+    activeCov.forEach(c => {
+        const z = zonaById.get(String(c.zona_id));
+        if (z) covSet.add(`${c.area_id}|${c.departemen_id}|${getZonaLabel(z.zona_name)}`);
+    });
+
+    return { ccById, brById, areaCc, zonaLabels, depts, covSet, hasZona: zonaLabels.length > 0 && depts.length > 0 };
+}
+
+// Isi sel Cabang & Cost Center untuk satu area. Hanya cost center aktif yang ditampilkan.
+// 1 cost center = teks biasa; lebih dari 1 = daftar berpoin.
+function renderAreaCabangCc(ctx, areaId) {
+    const ccs = [...(ctx.areaCc.get(String(areaId)) || [])]
+        .map(id => ctx.ccById.get(id))
+        .filter(c => c && c.is_active !== false)
+        .sort((a, b) => String(a.costcenter_name || "").localeCompare(String(b.costcenter_name || ""), "id", { numeric: true }));
+
+    const branchNames = [...new Set(ccs.map(c => ctx.brById.get(String(c.branch_id))?.branch_name).filter(Boolean))];
+    const branchHtml = branchNames.length ? branchNames.map(areaEsc).join("<br>") : "-";
+
+    let ccHtml;
+    if (ccs.length === 0) ccHtml = "-";
+    else if (ccs.length === 1) ccHtml = areaEsc(ccs[0].costcenter_name || "-");
+    else ccHtml = `<ul class="mb-0 ps-3">${ccs.map(c => `<li>${areaEsc(c.costcenter_name || "-")}</li>`).join("")}</ul>`;
+
+    return { branchHtml, ccHtml };
+}
+
+// Header 2 baris: baris 1 = No, Nama Area, Cabang, Cost Center, nama Zona (colspan), Status, Aksi;
+// baris 2 = nama Departemen di bawah tiap Zona. Header zona/departemen rata tengah.
+function buildAreaHeaderRows(ctx) {
+    const rs = ctx.hasZona ? ' rowspan="2"' : "";
+    const mid = 'style="vertical-align: middle;"';
+    let row1 = `<th${rs} class="text-center" style="width: 50px; vertical-align: middle;">No</th>`
+             + `<th${rs} ${mid}>Nama Area</th><th${rs} ${mid}>Cabang</th><th${rs} ${mid}>Cost Center</th>`;
+    let row2 = "";
+
+    if (ctx.hasZona) {
+        ctx.zonaLabels.forEach(label => {
+            row1 += `<th colspan="${ctx.depts.length}" class="text-center border-start">${areaEsc(label)}</th>`;
+            ctx.depts.forEach((d, i) => {
+                row2 += `<th class="text-center${i === 0 ? " border-start" : ""}" style="${AREA_ZONA_TH_STYLE}" title="${areaEsc(d.department_name || "-")}">${areaEsc(getDeptAbbr(d.department_name))}</th>`;
+            });
+        });
+    }
+
+    row1 += `<th${rs} class="text-center" ${mid}>Status</th>`
+          + `<th${rs} class="text-center" style="width: 100px; vertical-align: middle;">Aksi</th>`;
+    return { row1, row2 };
+}
+
 // Render Table + Terapkan Filter
 function renderMasterTable() {
     const filterEl = document.getElementById("filterStatus");
@@ -206,7 +340,31 @@ function renderMasterTable() {
     else if (currentEntity === "zonas") headerHtml += `<th>Nama Zona</th>`;
     
     headerHtml += `<th class="text-center">Status</th><th style="width: 100px;" class="text-center">Aksi</th>`;
-    headerEl.innerHTML = headerHtml;
+    // Area Kerja memakai header 2 baris; menu lain tetap 1 baris
+    let areaCtx = null;
+    let subHeaderEl = document.getElementById("masterTableSubHeader");
+    if (currentEntity === "areas") {
+        areaCtx = buildAreaTableContext();
+        const hdr = buildAreaHeaderRows(areaCtx);
+        headerEl.innerHTML = hdr.row1;
+        if (areaCtx.hasZona) {
+            if (!subHeaderEl) {
+                subHeaderEl = document.createElement("tr");
+                subHeaderEl.id = "masterTableSubHeader";
+                headerEl.insertAdjacentElement("afterend", subHeaderEl);
+            }
+            subHeaderEl.innerHTML = hdr.row2;
+            // Header baris 2 ikut "freeze" tepat di bawah baris 1 (bukan menimpanya)
+            const groupTh = headerEl.querySelector("th[colspan]");
+            const h = groupTh ? groupTh.offsetHeight : headerEl.offsetHeight;
+            if (h > 0) subHeaderEl.querySelectorAll("th").forEach(th => { th.style.top = h + "px"; });
+        } else if (subHeaderEl) {
+            subHeaderEl.remove();
+        }
+    } else {
+        if (subHeaderEl) subHeaderEl.remove();
+        headerEl.innerHTML = headerHtml;
+    }
 
     if (filteredData.length === 0) {
         bodyEl.innerHTML = `<tr><td colspan="100%" class="text-center py-4 text-muted">Tidak ada data yang sesuai dengan filter.</td></tr>`;
@@ -265,7 +423,17 @@ function renderMasterTable() {
         else if (currentEntity === "jabatans") bodyHtml += `<td>${row.jabatan_name||'-'}</td>`;
         else if (currentEntity === "bagians") bodyHtml += `<td>${row.bagian_name||'-'}</td>`;
         else if (currentEntity === "areas") {
-            bodyHtml += `<td>${row.area_name||'-'}</td>`;
+            const cab = renderAreaCabangCc(areaCtx, row.id);
+            bodyHtml += `<td>${row.area_name||'-'}</td><td class="text-start">${cab.branchHtml}</td><td class="text-start">${cab.ccHtml}</td>`;
+            if (areaCtx.hasZona) {
+                // Centang (✅) jika area + departemen + zona ada di Zona Coverage aktif; data rata kiri
+                areaCtx.zonaLabels.forEach(label => {
+                    areaCtx.depts.forEach((d, i) => {
+                        const ok = areaCtx.covSet.has(`${row.id}|${d.id}|${label}`);
+                        bodyHtml += `<td class="text-center${i === 0 ? " border-start" : ""}">${ok ? "✅" : ""}</td>`;
+                    });
+                });
+            }
         }
         else if (currentEntity === "zonas") bodyHtml += `<td>${row.zona_name||'-'}</td>`;
 

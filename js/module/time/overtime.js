@@ -16,7 +16,6 @@ const ROLE_PENGELOLA = [1, 2];        // role yang boleh membuka form Lembur & A
 const ROLE_LIHAT = [1, 2, 3];         // role yang boleh melihat halaman ini (3 = admin)
 const PAGE_SIZE = 20;                 // jumlah baris per halaman
 const KET_MAX = 200;                  // batas karakter Keterangan
-const OT_TIPE = ["Pengganti", "Casual", "Overtime"];   // pilihan Jenis Lembur
 const OT_MAX_MENIT = 12 * 60;         // durasi lembur maksimum
 const BREAK_MAX_MENIT = 3 * 60;       // durasi istirahat maksimum
 const STATUS_LIST = ["Diajukan", "Koreksi", "Disetujui", "Ditolak"];   // pilihan filter Status
@@ -30,7 +29,7 @@ const S = {
     filters: { branch_id: [], costcenter_id: [], dept_id: [], area_id: [], status: [], from: null, to: null },
     q: "", page: 1, total: 0, rows: [], loadReq: 0,
     cal: { y: 0, m: 0, start: null, end: null },     // kalender filter tanggal (sebelum "Terapkan")
-    form: { emp: null, pengganti: null, shift: null, struct: [], saving: false }
+    form: { emp: null, shift: null, saving: false }
 };
 
 // ===================================================
@@ -333,10 +332,6 @@ async function openDetail(id) {
         ["Departemen", d.departemen || "-"],
         ["Area", d.area || "-"],
         ["Shift", shiftText(d.shift)],
-        ["Jenis Lembur", d.type_ot],
-        d.type_ot === "Pengganti" ? ["Menggantikan", d.menggantikan || "-"] : null,
-        d.type_ot === "Casual" ? ["Mitra", d.mitra || "-"] : null,
-        d.type_ot === "Casual" ? ["Area Casual", d.area_casual || "-"] : null,
         ["Lembur Sebelum Shift", hm(d.ot_before, d.break_before)],
         ["Lembur Setelah Shift", hm(d.ot_after, d.break_after)],
         ["Keterangan", d.keterangan || "-"],
@@ -417,7 +412,7 @@ function durasiBox(title, idOt, idBrk) {
 }
 
 function openForm() {
-    S.form = { emp: null, pengganti: null, shift: null, struct: [], saving: false };
+    S.form = { emp: null, shift: null, saving: false };
     $("formBody").innerHTML = `
         <div id="fMsg" class="ot-msg d-none"></div>
         <div class="mb-3"><label class="form-label" for="fTgl">Tanggal Lembur <span class="req">*</span></label>
@@ -426,9 +421,6 @@ function openForm() {
             <div class="ot-hint">Hanya karyawan PKWT/PKWTT yang aktif pada tanggal lembur.</div></div>
         <div class="mb-3"><label class="form-label" for="fShift">Shift</label>
             <input type="text" class="form-control" id="fShift" value="-" readonly></div>
-        <div class="mb-3"><label class="form-label" for="fTipe">Jenis Lembur <span class="req">*</span></label>
-            <select class="form-select" id="fTipe">${OT_TIPE.map(t => `<option value="${t}">${t}</option>`).join("")}</select></div>
-        <div id="fTipeExtra"></div>
         ${durasiBox("Lembur Sebelum Shift", "fObOt", "fObBrk")}
         ${durasiBox("Lembur Setelah Shift", "fOaOt", "fOaBrk")}
         <div class="ot-subhead">Informasi Tambahan</div>
@@ -436,15 +428,13 @@ function openForm() {
             <textarea class="form-control" id="fKet" rows="2" maxlength="${KET_MAX}"></textarea>
             <div class="ot-hint" id="fKetCnt">0/${KET_MAX}</div></div>`;
 
-    makeCombo("fEmpBox", () => ({}), (k) => { S.form.emp = k; S.form.pengganti = null; renderTipeExtra(); loadShift(); });
+    makeCombo("fEmpBox", () => ({}), (k) => { S.form.emp = k; loadShift(); });
     $("fTgl").addEventListener("change", () => {          // ganti tanggal: pilihan karyawan harus diulang
-        S.form.emp = null; S.form.pengganti = null;
-        makeCombo("fEmpBox", () => ({}), (k) => { S.form.emp = k; S.form.pengganti = null; renderTipeExtra(); loadShift(); });
-        renderTipeExtra(); loadShift();
+        S.form.emp = null;
+        makeCombo("fEmpBox", () => ({}), (k) => { S.form.emp = k; loadShift(); });
+        loadShift();
     });
-    $("fTipe").addEventListener("change", renderTipeExtra);
     $("fKet").addEventListener("input", () => { $("fKetCnt").textContent = `${$("fKet").value.length}/${KET_MAX}`; });
-    renderTipeExtra();
     bootstrap.Modal.getOrCreateInstance($("modalLembur")).show();
 }
 
@@ -465,67 +455,6 @@ async function loadShift() {
     $("fShift").value = shiftText(data.shift);
 }
 
-// Isian tambahan sesuai Jenis Lembur
-function renderTipeExtra() {
-    const tipe = $("fTipe").value, box = $("fTipeExtra");
-    if (tipe === "Pengganti") {
-        box.innerHTML = `<div class="mb-3"><label class="form-label">Menggantikan <span class="req">*</span></label><div id="fGantiBox"></div>
-            <div class="ot-hint">Karyawan PKWT/PKWTT yang aktif pada tanggal lembur (semua departemen dan cost center).</div></div>`;
-        if (!S.form.emp) { $("fGantiBox").innerHTML = `<input class="form-control" disabled placeholder="Pilih karyawan yang lembur dulu">`; return; }
-        makeCombo("fGantiBox",
-            () => ({ exclude_id: S.form.emp.id }),      // semua karyawan PKWT/PKWTT aktif, kecuali orang yang lembur
-            (k) => { S.form.pengganti = k; });
-    } else if (tipe === "Casual") {
-        if (!S.form.emp) { box.innerHTML = `<div class="ot-hint mb-3">Pilih karyawan yang lembur dulu untuk memilih Mitra, Area, dan Departemen.</div>`; return; }
-        const cc = S.ref.costcenters.find(c => c.id === S.form.emp.costcenter_id);
-        const branch = cc ? cc.branch_id : null;          // Mitra harus satu cabang dengan karyawan
-        const mitra = S.ref.costcenters.filter(c => c.branch_id === branch);
-        box.innerHTML = `
-            <div class="mb-3"><label class="form-label" for="fMitra">Mitra <span class="req">*</span></label>
-                <select class="form-select" id="fMitra"><option value="">Pilih Mitra</option>${mitra.map(c => `<option value="${c.id}">${esc(c.costcenter_name)}</option>`).join("")}</select></div>
-            <div class="row g-2 mb-3">
-                <div class="col-6"><label class="form-label" for="fArea">Area <span class="req">*</span></label>
-                    <select class="form-select" id="fArea" disabled><option value="">Pilih Mitra dulu</option></select></div>
-                <div class="col-6"><label class="form-label" for="fDept">Departemen <span class="req">*</span></label>
-                    <select class="form-select" id="fDept" disabled><option value="">Pilih Area dulu</option></select></div></div>
-            <div class="ot-hint mb-3">Area dan Departemen mengikuti struktur cost center Mitra yang dipilih.</div>`;
-        $("fMitra").addEventListener("change", onMitraChange);
-        $("fArea").addEventListener("change", onAreaChange);
-    } else {
-        box.innerHTML = "";      // Overtime: tanpa isian tambahan
-    }
-}
-
-// Casual: setelah Mitra dipilih, ambil struktur (Area -> Departemen) milik Mitra itu
-// dari tabel cost_center_structures, lalu isi dropdown Area. Departemen menyusul setelah Area dipilih.
-async function onMitraChange() {
-    const ccId = Number($("fMitra").value) || null;
-    S.form.struct = [];
-    $("fDept").innerHTML = `<option value="">Pilih Area dulu</option>`; $("fDept").disabled = true;
-    if (!ccId) { $("fArea").innerHTML = `<option value="">Pilih Mitra dulu</option>`; $("fArea").disabled = true; return; }
-    $("fArea").innerHTML = `<option value="">Memuat...</option>`; $("fArea").disabled = true;
-    const { data, error } = await sb.from("cost_center_structures").select("area_id, dept_id").eq("cost_center_id", ccId);
-    if (Number($("fMitra").value) !== ccId) return;          // Mitra sudah diganti lagi, abaikan hasil ini
-    if (error) { $("fArea").innerHTML = `<option value="">Gagal memuat</option>`; formMsg("Gagal memuat struktur Mitra: " + error.message); return; }
-    S.form.struct = data || [];
-    const areaIds = [...new Set(S.form.struct.map(r => r.area_id))];
-    const areas = S.ref.areas.filter(a => areaIds.includes(a.id));        // hanya area aktif
-    $("fArea").innerHTML = areas.length
-        ? `<option value="">Pilih Area</option>` + areas.map(a => `<option value="${a.id}">${esc(a.area_name)}</option>`).join("")
-        : `<option value="">Mitra ini belum punya struktur area</option>`;
-    $("fArea").disabled = !areas.length;
-}
-function onAreaChange() {
-    const areaId = Number($("fArea").value) || null;
-    if (!areaId) { $("fDept").innerHTML = `<option value="">Pilih Area dulu</option>`; $("fDept").disabled = true; return; }
-    const deptIds = [...new Set(S.form.struct.filter(r => r.area_id === areaId).map(r => r.dept_id))];
-    const depts = S.ref.departments.filter(d => deptIds.includes(d.id));
-    $("fDept").innerHTML = depts.length
-        ? `<option value="">Pilih Departemen</option>` + depts.map(d => `<option value="${d.id}">${esc(d.department_name)}</option>`).join("")
-        : `<option value="">Area ini belum punya departemen</option>`;
-    $("fDept").disabled = !depts.length;
-}
-
 // Mengumpulkan dan memeriksa isian form. Melempar Error berisi pesan jika ada yang salah.
 // (Server memeriksa ulang semuanya; pemeriksaan di sini hanya agar pesan cepat muncul.)
 function collectForm() {
@@ -542,23 +471,9 @@ function collectForm() {
     if (toMenit(bb) > 0 && toMenit(bb) >= toMenit(ob)) throw new Error("Istirahat sebelum shift harus lebih kecil dari durasi lembur.");
     if (toMenit(ba) > 0 && toMenit(ba) >= toMenit(oa)) throw new Error("Istirahat setelah shift harus lebih kecil dari durasi lembur.");
 
-    const tipe = $("fTipe").value;
-    const payload = { employee_id: S.form.emp.id, tanggal: tgl, type_ot: tipe,
+    const payload = { employee_id: S.form.emp.id, tanggal: tgl,
         ot_before: ob, break_before: bb, ot_after: oa, break_after: ba,
         keterangan: $("fKet").value.trim() || null };
-    if (tipe === "Pengganti") {
-        if (!S.form.pengganti) throw new Error("Pilih karyawan yang digantikan dari daftar.");
-        payload.karyawan_absen_id = S.form.pengganti.id;
-    } else if (tipe === "Casual") {
-        const mitra = $("fMitra") ? $("fMitra").value : "", area = $("fArea") ? $("fArea").value : "", dept = $("fDept") ? $("fDept").value : "";
-        if (!mitra) throw new Error("Pilih Mitra.");
-        if (!area) throw new Error("Pilih Area.");
-        if (!dept) throw new Error("Pilih Departemen.");
-        payload.absen_costcenter_id = Number(mitra); payload.absen_area_id = Number(area); payload.absen_dept_id = Number(dept);
-    }
-    if (tipe !== "Overtime" && !(S.form.shift && S.form.shift.kode_shift)) {
-        throw new Error(`Lembur ${tipe} membutuhkan jadwal shift pada tanggal ini.`);
-    }
     return payload;
 }
 

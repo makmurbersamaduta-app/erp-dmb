@@ -69,6 +69,9 @@
         .ts-check { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: .84rem; cursor: pointer; margin: 0; }
         .ts-check:hover { background: #f8fafc; }
         #detPeta { height: 340px; border-radius: 8px; border: 1px solid #e2e8f0; background: #e2e8f0; }
+        .det-foto-box { border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; min-height: 160px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        .det-foto-img { display: block; max-width: 100%; max-height: 240px; object-fit: contain; }
+        .det-foto-kosong { color: #64748b; font-size: .82rem; padding: 12px; text-align: center; }
         .det-tabel td { padding: 4px 8px; font-size: .82rem; vertical-align: top; }
         .det-tabel td:first-child { color: #64748b; width: 42%; }
         .pin-lokasi { font-size: 26px; line-height: 26px; text-align: center; color: #16a34a; text-shadow: 0 1px 3px rgba(0,0,0,.35); }
@@ -116,6 +119,11 @@
 
         /* Modal Edit / Koreksi */
         .ed-sec { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+        .ed-toggle { cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; }
+        .ed-chev { transition: transform .15s; }
+        .ed-sec.ed-collapsed > .ed-toggle { margin-bottom: 0; }
+        .ed-sec.ed-collapsed > .ed-toggle .ed-chev { transform: rotate(-90deg); }
+        .ed-sec.ed-collapsed > :not(.ed-head) { display: none; }
         .ed-head { font-size: .8rem; font-weight: 700; color: #0d6efd; margin-bottom: 6px; text-transform: uppercase; letter-spacing: .02em; }
         .att-combo { position: relative; }
         .att-combo-list { position: absolute; left: 0; right: 0; top: 100%; z-index: 2000; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px;
@@ -388,7 +396,7 @@
                     </div>
 
                     <div class="ed-sec" id="editSecTimeOff">
-                        <div class="ed-head">Time Off</div>
+                        <div class="ed-head ed-toggle" role="button" tabindex="0" aria-expanded="true" title="Klik untuk buka / tutup">Time Off <i class="fa-solid fa-chevron-down ed-chev"></i></div>
                         <label class="ts-label" for="fEditTimeOff">Jenis Time Off</label>
                         <select id="fEditTimeOff" class="form-select form-select-sm"></select>
                         <div class="form-text" id="editInfoTimeOff"></div>
@@ -409,14 +417,7 @@
                     </div>
 
                     <div class="ed-sec" id="editSecLembur">
-                        <div class="ed-head">Overtime</div>
-                        <div class="mb-2">
-                            <label class="ts-label" for="fEditJenisOt">Jenis Lembur</label>
-                            <select id="fEditJenisOt" class="form-select form-select-sm">
-                                <option value="Overtime">Overtime</option><option value="Pengganti">Pengganti</option><option value="Casual">Casual</option>
-                            </select>
-                        </div>
-                        <div id="editTipeExtra"></div>
+                        <div class="ed-head ed-toggle" role="button" tabindex="0" aria-expanded="true" title="Klik untuk buka / tutup">Overtime <i class="fa-solid fa-chevron-down ed-chev"></i></div>
                         <div class="row g-2">
                             <div class="col-6"><label class="ts-label" for="fEditObOt">Lembur Sebelum Shift</label>
                                 <input type="time" step="900" id="fEditObOt" class="form-control form-control-sm" value="00:00"></div>
@@ -506,6 +507,10 @@
                             <span><i class="fa-solid fa-location-dot" style="color:#0d6efd;"></i> Check In</span>
                             <span><i class="fa-solid fa-location-dot" style="color:#dc2626;"></i> Check Out</span>
                             <span><i class="fa-solid fa-location-dot" style="color:#16a34a;"></i> Titik lokasi absen (lingkaran = range)</span>
+                        </div>
+                        <div class="row g-2 mt-2">
+                            <div class="col-6"><div class="small fw-semibold mb-1">Foto Check In</div><div class="det-foto-box" id="detFotoMasuk"></div></div>
+                            <div class="col-6"><div class="small fw-semibold mb-1">Foto Check Out</div><div class="det-foto-box" id="detFotoKeluar"></div></div>
                         </div>
                     </div>
                 </div>
