@@ -22,6 +22,17 @@ const JK_OPTS = [{ value: "Laki-laki", label: "Laki-laki" }, { value: "Perempuan
 const PEND_OPTS = ["SD", "SMP", "SMA", "D3", "S1"].map(v => ({ value: v, label: v }));
 const RIWAYAT_OPTS = [{ value: "true", label: "Pernah Bekerja" }, { value: "false", label: "Baru" }];
 const PUNGLI_OPTS = [{ value: "true", label: "Ya" }, { value: "false", label: "Tidak" }];
+// Sumber informasi: value = teks asli di database, label = teks singkat untuk tampilan
+const INFO_KERABAT = "Kerabat (saudara, teman atau kenalan)";
+const INFO_OPTS = [
+    { value: "Kepala Desa Kalijaya", label: "Kepala Desa Kalijaya" },
+    { value: "Ormas", label: "Ormas" },
+    { value: "Media Sosial", label: "Media Sosial" },
+    { value: INFO_KERABAT, label: "Kerabat" },
+    { value: "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya", label: "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya" }
+];
+// Menyingkat nilai info_loker untuk tampilan (Kerabat (saudara, ...) -> Kerabat)
+const infoShort = (v) => v === INFO_KERABAT ? "Kerabat" : String(v ?? "");
 
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
@@ -33,7 +44,7 @@ const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "
 function newTabState() {
     return {
         search: "",
-        filters: { jk: [], pendidikan: [], riwayat: [], pungli: [], referensi: "", dari: "", sampai: "" },
+        filters: { jk: [], pendidikan: [], riwayat: [], pungli: [], info: [], referensi: "", dari: "", sampai: "" },
         page: 1, total: 0, rows: [], loaded: false
     };
 }
@@ -173,7 +184,8 @@ function filterGroupDefs() {
         { key: "jk", label: "Jenis Kelamin", opts: JK_OPTS },
         { key: "pendidikan", label: "Pendidikan", opts: PEND_OPTS },
         { key: "riwayat", label: "Riwayat", opts: RIWAYAT_OPTS },
-        { key: "pungli", label: "Potensi Pungli", opts: PUNGLI_OPTS }
+        { key: "pungli", label: "Potensi Pungli", opts: PUNGLI_OPTS },
+        { key: "info", label: "Informasi", opts: INFO_OPTS }
     ];
 }
 
@@ -211,7 +223,7 @@ function renderFilterGroups() {
             </div>
         </div>`;
 
-    $("filterGroups").innerHTML = html.jk + html.pendidikan + tglGroup + html.riwayat + html.pungli + refGroup;
+    $("filterGroups").innerHTML = html.jk + html.pendidikan + tglGroup + html.riwayat + html.pungli + html.info + refGroup;
 
     tglPending = { dari: f.dari, sampai: f.sampai };
     if (window.flatpickr) {
@@ -255,7 +267,7 @@ function setupFilter() {
 
     $("btnFilterApply").addEventListener("click", () => {
         const f = cur().filters;
-        ["jk", "pendidikan", "riwayat", "pungli"].forEach(k => {
+        ["jk", "pendidikan", "riwayat", "pungli", "info"].forEach(k => {
             f[k] = Array.from(document.querySelectorAll(`#filterGroups input[data-key="${k}"]:checked`)).map(c => c.value);
         });
         f.referensi = ($("fltReferensi")?.value || "").trim();
@@ -268,7 +280,7 @@ function setupFilter() {
     });
 
     $("btnFilterReset").addEventListener("click", () => {
-        cur().filters = { jk: [], pendidikan: [], riwayat: [], pungli: [], referensi: "", dari: "", sampai: "" };
+        cur().filters = { jk: [], pendidikan: [], riwayat: [], pungli: [], info: [], referensi: "", dari: "", sampai: "" };
         cur().page = 1;
         renderFilterGroups();
         updateFilterBadge();
@@ -278,7 +290,7 @@ function setupFilter() {
 
 function updateFilterBadge() {
     const f = cur().filters;
-    const n = ["jk", "pendidikan", "riwayat", "pungli"].reduce((s, k) => s + f[k].length, 0) + (f.referensi ? 1 : 0) + ((f.dari || f.sampai) ? 1 : 0);
+    const n = ["jk", "pendidikan", "riwayat", "pungli", "info"].reduce((s, k) => s + f[k].length, 0) + (f.referensi ? 1 : 0) + ((f.dari || f.sampai) ? 1 : 0);
     $("filterBadge").textContent = n;
     $("filterBadge").hidden = n === 0;
 }
@@ -293,7 +305,7 @@ async function loadPage() {
     const tab = state.tab;
     const st = state[tab];
     const my = ++state.reqId;
-    $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="11"><i class="fa-solid fa-spinner fa-spin"></i> Memuat data...</td></tr>`;
+    $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="12"><i class="fa-solid fa-spinner fa-spin"></i> Memuat data...</td></tr>`;
 
     try {
         const f = st.filters;
@@ -301,7 +313,7 @@ async function loadPage() {
             p: {
                 tab, search: st.search,
                 jk: f.jk, pendidikan: f.pendidikan, dari: f.dari, sampai: f.sampai,
-                riwayat: f.riwayat, pungli: f.pungli, referensi: f.referensi,
+                riwayat: f.riwayat, pungli: f.pungli, info: f.info, referensi: f.referensi,
                 page: st.page, page_size: ROWS_PER_PAGE
             }
         });
@@ -322,7 +334,7 @@ async function loadPage() {
     } catch (err) {
         if (my !== state.reqId) return;
         console.error("Gagal memuat data lamaran:", err);
-        $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="11">Gagal memuat data: ${esc(err.message)}</td></tr>`;
+        $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="12">Gagal memuat data: ${esc(err.message)}</td></tr>`;
     }
 }
 
@@ -344,6 +356,7 @@ function columnDefs() {
     cols.push({ k: "jk", label: "Jenis Kelamin", cls: "hide-sm lb-c" });
     cols.push({ k: "pend", label: "Pendidikan", cls: "hide-sm lb-c" });
     cols.push({ k: "usia", label: "Usia", cls: "hide-sm lb-c" });
+    cols.push({ k: "info", label: "Informasi", cls: "hide-md lb-ref" });
     cols.push({ k: "ref", label: "Referensi", cls: "hide-md lb-ref" });
     cols.push({ k: "telp", label: "No Telp" });
     cols.push({ k: "riw", label: "Riwayat Kerja", cls: "lb-c" });
@@ -385,6 +398,7 @@ function renderBody() {
                 case "jk": return `<td class="${cl}">${esc(r.jenis_kelamin)}</td>`;
                 case "pend": return `<td class="${cl}">${esc(r.pendidikan)}</td>`;
                 case "usia": return `<td class="${cl}">${esc(r.usia)}</td>`;
+                case "info": return `<td class="${cl}">${r.info_loker ? esc(infoShort(r.info_loker)) : dash}</td>`;
                 case "ref": return `<td class="${cl}">${r.referensi ? esc(titleCase(r.referensi)) : dash}</td>`;
                 case "telp": return `<td class="lb-telp lb-c" data-telp="${esc(digits(r.no_telp))}" title="Klik untuk menyalin">${esc(fmtTelp(r.no_telp))}</td>`;
                 case "riw": return `<td class="${cl}">${r.pernah_di_dmb ? '<i class="fa-solid fa-check lb-ok"></i>' : dash}</td>`;
@@ -498,6 +512,7 @@ function openDetail(r) {
         ["Riwayat Kerja", r.pernah_di_dmb ? "Pernah Bekerja" : "Baru"]
     ];
     if (r.deskripsi_pernah_di_dmb) rows.push(["Deskripsi Riwayat Kerja", r.deskripsi_pernah_di_dmb]);
+    if (r.info_loker) rows.push(["Informasi", infoShort(r.info_loker)]);
     if (r.referensi) rows.push(["Referensi", titleCase(r.referensi)]);
     if (r.deskripsi_referensi) rows.push(["Deskripsi Referensi", r.deskripsi_referensi]);
 
