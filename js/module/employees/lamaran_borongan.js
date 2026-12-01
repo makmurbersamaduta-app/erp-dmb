@@ -29,7 +29,7 @@ const INFO_OPTS = [
     { value: "Ormas", label: "Ormas" },
     { value: "Media Sosial", label: "Media Sosial" },
     { value: INFO_KERABAT, label: "Kerabat" },
-    { value: "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya", label: "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya" }
+    { value: "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya", label: "Ex-DMB" }
 ];
 // Menyingkat nilai info_loker untuk tampilan (Kerabat (saudara, ...) -> Kerabat)
 const infoShort = (v) => v === INFO_KERABAT ? "Kerabat" : String(v ?? "");
