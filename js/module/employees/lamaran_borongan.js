@@ -24,15 +24,16 @@ const RIWAYAT_OPTS = [{ value: "true", label: "Pernah Bekerja" }, { value: "fals
 const PUNGLI_OPTS = [{ value: "true", label: "Ya" }, { value: "false", label: "Tidak" }];
 // Sumber informasi: value = teks asli di database, label = teks singkat untuk tampilan
 const INFO_KERABAT = "Kerabat (saudara, teman atau kenalan)";
+const INFO_EXDMB = "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya";
 const INFO_OPTS = [
     { value: "Kepala Desa Kalijaya", label: "Kepala Desa Kalijaya" },
     { value: "Ormas", label: "Ormas" },
     { value: "Media Sosial", label: "Media Sosial" },
     { value: INFO_KERABAT, label: "Kerabat" },
-    { value: "Saya pernah bekerja di DMB, dan sudah punya link dari sebelumnya", label: "Ex-DMB" }
+    { value: INFO_EXDMB, label: "Ex-DMB" }
 ];
-// Menyingkat nilai info_loker untuk tampilan (Kerabat (saudara, ...) -> Kerabat)
-const infoShort = (v) => v === INFO_KERABAT ? "Kerabat" : String(v ?? "");
+// Menyingkat nilai info_loker untuk tampilan (Kerabat (saudara, ...) -> Kerabat; "Saya pernah bekerja di DMB..." -> Ex-DMB)
+const infoShort = (v) => v === INFO_KERABAT ? "Kerabat" : v === INFO_EXDMB ? "Ex-DMB" : String(v ?? "");
 
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
