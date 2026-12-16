@@ -79,6 +79,16 @@ function fmtTgl(iso) {
     const p = String(iso).slice(0, 10).split("-");
     return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : "-";
 }
+// Tanggal lamaran dari created_at (timestamp) -> "dd mmm yy", zona waktu WIB. Contoh: 16 Des 26
+const BLN_SINGKAT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+function fmtTglLamaran(ts) {
+    if (!ts) return "-";
+    const d = new Date(ts);
+    if (isNaN(d)) return "-";
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", day: "2-digit", month: "2-digit", year: "numeric" })
+        .formatToParts(d).reduce((o, x) => (o[x.type] = x.value, o), {});
+    return `${p.day} ${BLN_SINGKAT[parseInt(p.month, 10) - 1]} ${p.year.slice(-2)}`;
+}
 function periodeLabel(v) {   // "2026-10" -> "Oktober 2026"
     const [y, m] = String(v).split("-");
     return `${BULAN[(parseInt(m, 10) || 1) - 1]} ${y}`;
@@ -306,7 +316,7 @@ async function loadPage() {
     const tab = state.tab;
     const st = state[tab];
     const my = ++state.reqId;
-    $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="12"><i class="fa-solid fa-spinner fa-spin"></i> Memuat data...</td></tr>`;
+    $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="13"><i class="fa-solid fa-spinner fa-spin"></i> Memuat data...</td></tr>`;
 
     try {
         const f = st.filters;
@@ -335,7 +345,7 @@ async function loadPage() {
     } catch (err) {
         if (my !== state.reqId) return;
         console.error("Gagal memuat data lamaran:", err);
-        $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="12">Gagal memuat data: ${esc(err.message)}</td></tr>`;
+        $("tblBody").innerHTML = `<tr class="lb-empty"><td colspan="13">Gagal memuat data: ${esc(err.message)}</td></tr>`;
     }
 }
 
@@ -351,6 +361,7 @@ function columnDefs() {
     const cols = [];
     if (isWaiting()) cols.push({ k: "chk", cls: "lb-c" });
     cols.push({ k: "no", label: "No", cls: "lb-c" });
+    if (isWaiting()) cols.push({ k: "tglLamar", label: "Tanggal Lamaran", cls: "lb-c" });
     if (!isWaiting()) cols.push({ k: "tgl", label: "Tanggal Pemanggilan", cls: "lb-c" });
     cols.push({ k: "nama", label: "Nama" });
     cols.push({ k: "alamat", label: "Alamat", cls: "hide-md lb-alamat" });
@@ -393,6 +404,7 @@ function renderBody() {
             switch (c.k) {
                 case "chk": return `<td class="${cl}"><input type="checkbox" class="row-chk" data-id="${esc(r.id)}" ${sel ? "checked" : ""}></td>`;
                 case "no": return `<td class="${cl}">${start + i + 1}</td>`;
+                case "tglLamar": return `<td class="lb-c">${esc(fmtTglLamaran(r.created_at))}</td>`;
                 case "tgl": return `<td class="lb-c">${esc(fmtTgl(r.tanggal_pemanggilan))}</td>`;
                 case "nama": return `<td>${esc(titleCase(r.nama))}</td>`;
                 case "alamat": return `<td class="${cl}">${esc(r.alamat)}</td>`;
@@ -520,6 +532,7 @@ function openDetail(r) {
     let html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
     html += `<dt>Potensi Pungli</dt><dd>${r.is_pungli ? '<span class="lb-tag lb-tag-red">Ya</span>' : '<span class="lb-tag lb-tag-green">Tidak</span>'}</dd>`;
     if (r.deskripsi_is_pungli) html += `<dt>Deskripsi Pungli</dt><dd>${esc(r.deskripsi_is_pungli)}</dd>`;
+    if (isWaiting()) html += `<dt>Tanggal Lamaran</dt><dd>${esc(fmtTglLamaran(r.created_at))}</dd>`;
     if (!isWaiting()) html += `<dt>Tanggal Pemanggilan</dt><dd>${esc(fmtTgl(r.tanggal_pemanggilan))}</dd>`;
 
     $("detailBody").innerHTML = html;
